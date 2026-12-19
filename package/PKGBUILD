@@ -1,0 +1,33 @@
+# Maintainer: Egor Sozonov
+# Contributor: Egor Sozonov
+
+pkgname=reduce
+pkgver=_
+pkgrel=1
+pkgdesc='reduce operator for coreutils'
+arch=(x86_64)
+url='https://github.com/EgorSozonov/$pkgname'
+license=('GPL-3.0-or-later')
+depends=()
+makedepends=(git musl)
+source=(git+https://github.com/EgorSozonov/$pkgname#tag=$pkgver)
+options=(!strip)
+sha256sums=('SKIP')
+changelog=changelog.txt
+
+build() {
+   make BIN="$srcdir/bin" PREFIX=/usr
+}
+
+check() {
+   local exeVersion="$($srcdir/bin/$pkgname -v)"
+   if [[ "$exeVersion" != "$pkgver" ]]; then
+      error "The program has version $exeVersion but the package's version = $pkgver"
+      exit 1
+   fi
+}
+
+package() {
+   make install BIN="$srcdir/bin" DESTDIR="$pkgdir" PREFIX=/usr
+}
+
