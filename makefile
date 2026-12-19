@@ -57,7 +57,7 @@ $(OBJDIR)/$(APP):
 
 all: | $(BIN) ##Build the program
 #/ clear
-	$(COMPILE) -o $(BIN)/$(APP) main.c
+	$(COMPILE) -o $(BIN)/$(APP) src/main.c
 	@echo "_________________________________________"
 	@echo "|            BUILD SUCCESS              |"
 	@echo "========================================="

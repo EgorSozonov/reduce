@@ -12,15 +12,20 @@
 #include <sys/types.h>
 #include <dirent.h>
 
+typedef unsigned char* S; // ZERO-terminated byte arrays only
 typedef int32_t Int;
 typedef uint32_t Unt;
 typedef int64_t Long;
 typedef uint64_t Ulong;
 typedef char Byte;
-typedef bool Bool;
+typedef bool Boole;
 #define private static
+#define pub
 #define Arr(T) T*
 #define null NULL
+#define NULLABLE
+#define generic(...)
+#define create(A, B) create_##A##B
 #define ei else if
 #define OUT
 #define MIN(X, Y) (((X) < (Y)) ? (X) : (Y))
@@ -224,34 +229,29 @@ DEFINE_LIST(Byte);
 //}}}
 //{{{Text
 
-typedef struct { // :Text
-	 char const* c;
-	 int32_t len;
+typedef struct {
+	char const* c;
+	int32_t len;
 } Text;
 
-typedef struct { // :StringBuilder
+typedef struct {
 	Arr(char) c;
 	Int len;
 	Int cap;
 	Arena* a;
 } StringBuilder;
 
-private StringBuilder //:createStringBuilder
+private StringBuilder
 createStringBuilder(Arena* a) {
 	return (StringBuilder){.c = allocateArray(4, Byte, a), .len = 0, .cap = 4, .a = a};
 }
 
-private Bool //:equal
-equal(Text a, Text b) {
-	if (a.len != b.len) {
-		return false;
-	}
-
-	int cmpResult = memcmp(a.c, b.c, b.len);
-	return cmpResult == 0;
+pub Boole
+eq_Text_Text(Text a, Text b) {
+	return a.len == b.len && memcmp(a.c, b.c, a.len) == 0;
 }
 
-private Text //:text
+private Text
 text(char const* cString) {
 	Int len = strlen(cString);
 	return (Text){.c = cString, .len = len};
@@ -259,7 +259,7 @@ text(char const* cString) {
 
 constexpr Text empty = {.c = null, .len = 0};
 
-void //:printString
+void
 printString(Text s) {
 	if (s.len == 0)
 		{ return; }
@@ -267,7 +267,7 @@ printString(Text s) {
 	printf("\n");
 }
 
-void //:printStringNoLn
+void
 printStringNoLn(Text s) {
 	if (s.len == 0)
 		{ return; }
@@ -315,7 +315,7 @@ freezeStringBuilder(StringBuilder* sb) {
 	return (Text){.c = sb->c, .len = sb->len};
 }
 
-private Bool //:containsChar
+private Boole
 containsChar(Text s, char c) {
 	for (Int j = 0; j < s.len; j++) {
 		if (s.c[j] == c)
@@ -323,6 +323,11 @@ containsChar(Text s, char c) {
 	}
 	return false;
 }
+
+__attribute__((error("Expression is not a constant"))) Text
+notconst(void);
+#define tConst(s) \
+	__builtin_constant_p(s) ? ((Text){.c = (S)s, .len = sizeof(s) - 1}) : notconst()
 
 private Text
 concat(char const* s1, char const* s2, Arena* a) {
@@ -347,7 +352,7 @@ concatDirAndSub(Text dir, char const* sub, Arena* a) {
 	return (Text){.c = concatenated, .len = totalLen};
 }
 
-private Int //:skipSpaces
+private Int
 skipSpaces(Arr(char const) source, Int k, Int sentinel) {
 	Int l = k;
 	for (; l < sentinel; l++) {
@@ -357,6 +362,24 @@ skipSpaces(Arr(char const) source, Int k, Int sentinel) {
 	}
 	return l;
 }
+
+//Does haystack start with needle?
+pub Boole
+startsWith(Text haystack, Text needle) {
+	if (needle.len > haystack.len) {
+		return false;
+	} ei (needle.len == 0) {
+		return true;
+	}
+
+	return memcmp(haystack.c, needle.c, needle.len) == 0;
+}
+
+#define eq(a, b) _Generic((a),\
+	Text: _Generic((b),\
+			Text: eq_Text_Text\
+		)\
+)(a, b)
 
 //}}}
 //{{{ Line utils
@@ -372,7 +395,7 @@ findLineBounds(Text s, Int startInd, OUT Int* lineStart, OUT Int* lineEnd) {
 	*lineStart = j + 1;
 }
 
-Bool
+Boole
 compareResults(Text programOutput, Text expectedResult) {
 	if (programOutput.len != expectedResult.len) {
 		return false;
@@ -380,73 +403,6 @@ compareResults(Text programOutput, Text expectedResult) {
 		return true;
 	}
 	return memcmp(programOutput.c, expectedResult.c, programOutput.len) == 0;
-}
-
-//}}}
-//{{{ File system utils
-
-private Bool //:shouldDirBePrinted
-shouldDirBePrinted(char* name, Text fullName) {
-	struct stat stBuf;
-	if (name[0] == '.' && (!name[1] || (name[1] == '.' && !name[2])))
-		{ return false; }
-	stat(fullName.c, &stBuf);
-	return S_ISDIR(stBuf.st_mode) > 0;
-}
-
-private void //:printSubDirs
-printSubDirs(Text configDir) {
-	DIR *dir = opendir(configDir.c);
-	Arena* a = createArena();
-
-	for (struct dirent *ent = readdir(dir); ent; ent = readdir(dir)) {
-		char* entryName = ent->d_name;
-		Text fullName = concatDirAndSub(configDir, entryName, a);
-		if (shouldDirBePrinted(entryName, fullName)) {
-			printf("%s\n", entryName);
-		}
-	}
-	closedir(dir);
-	deleteArena(a);
-}
-
-private Bool
-shouldTemplateBePrinted(char* name, Text fullName) {
-	struct stat stBuf;
-	stat(fullName.c, &stBuf);
-	return S_ISDIR(stBuf.st_mode) == 0;
-}
-
-private void //:printTemplates
-printTemplates(Text configDir, char* subdir) {
-	Arena* a = createArena();
-	Text dirn = concatDirAndSub(configDir, subdir, a);
-	DIR *dir = opendir(dirn.c);
-	if (!dir) {
-		print("Subdir %s doesn't exist in ~/.config/projer", subdir);
-		return;
-	}
-
-	print("Available templates:");
-	printf("\n");
-	for (struct dirent *ent = readdir(dir); ent; ent = readdir(dir)) {
-		char* entryName = ent->d_name;
-		Text fullName = concatDirAndSub(dirn, entryName, a);
-		if (shouldTemplateBePrinted(entryName, fullName)) {
-			printf("%s\n", entryName);
-		}
-	}
-	closedir(dir);
-	deleteArena(a);
-}
-
-private void //:mbCreateDir
-mbCreateDir(char const* path) {
-	struct stat st = {0};
-
-	if (stat(path, &st) == -1) {
-		 mkdir(path, S_IRUSR | S_IWUSR | S_IXUSR);
-	}
 }
 
 //}}}
@@ -467,6 +423,7 @@ typedef enum {
 	OP_MULTIPLY,
 	OP_MAX,
 	OP_MIN,
+	OP_AVG,
 	OP_JOIN
 } Operator;
 
@@ -488,25 +445,32 @@ typedef struct {
 	} c;
 } Result;
 
-DEFINE_LIST_HEADER(Var)
-DEFINE_LIST_HEADER(CreateFile)
-DEFINE_LIST(Var)
-DEFINE_LIST(CreateFile)
 
 
-
-typedef enum { //:WhatToDo
+typedef enum {
 	whatToDoPrintVersion,
 	whatToDoReduce
 } WhatToDo;
 
-typedef struct { //:TaskDescription
+//We use 1 or 2 chars to join input strings. The first is mandatory and joins all input
+//strings together. The second is optional and joins, if provided, different input files.
+typedef enum {
+	//JOIN_ASCII, // ASCII symbols 0x1f and 0x1e as join chars
+	JOIN_WITH_FILE_JOINER, //an explicit pair of symbols
+	JOIN_NO_FILE_JOINER, //one explicit join char
+} JoinType;
+
+typedef struct {
+	JoinType tp;
+	Unt j0;
+	Unt j1; //optional
+} Joiner;
+
+typedef struct {
 	WhatToDo whatToDo;
-	Text configDir;
-	Text projName;
-	Text templateName;
+	Operator operator;
+	Joiner joiner;
 	Text errMsg;
-	LVar* vars;
 } TaskDescription;
 
 
@@ -522,6 +486,7 @@ typedef struct { //:TaskDescription
 
 private Result
 reduce(int argc, Arr(S) args) {
+   return (Result){.tp = RES_ERROR, .c = {.longVal = 15}};
 }
 
 //}}}
@@ -534,62 +499,63 @@ Text errMsg = empty;
 //{{{ Command line
 
 
-private Var
-commandLineVar(Int argInd, Int argc, char** argv, Arena* a) {
-// A `--name=foo` expression
-	char const* arg = argv[argInd];
-	Int j = 2;
-	for (; isAlphanumeric(arg[j]); j++)
-		{}
-	if (arg[j] == '=') {
-		j++;
-		Int valueStart = j;
-		for (; arg[j] != '\0'; j++)
-			{}
-		Int len = j - valueStart;
-		if (len == 0) {
-			errMsg = text("Empty value of command argument");
-			longjmp(excBuf, 1);
+//Available options: `join=",;"`, `max`, `min`, `avg`
+private Boole
+readLongOption(Text arg, OUT TaskDescription* td) {
+	if (eq(arg, tConst("max"))) {
+		td->operator = OP_MAX;
+		return true;
+	} ei (eq(arg, tConst("min"))) {
+		td->operator = OP_MIN;
+		return true;
+	} ei (eq(arg, tConst("avg"))) {
+		td->operator = OP_AVG;
+		return true;
+	} ei (startsWith(arg, tConst("join=") && arg.len > 5)) {
+		Text joinVal = (Text){arg.c + 5, arg.len - 5};
+		if (eq(joinVal, tConst("ascii"))) {
+			td.joiner = (Joiner){.tp = JOIN_WITH_FILE_JOINER, .c0 = 0x1f, .c1 = 0x1e};
+			return true;
+		} ei (joinVal.len == 4 && joinVal.c[0] == '"' && joinVal.c[3] == '"') {
+			td.joiner = (Joiner){
+				tp = JOIN_WITH_FILE_JOINER, .c0 = joinVal.c[1], .c1 = joinVal.c[2]
+			};
+			return true;
+		} ei (joinVal.len == 3 && joinVal.c[0] == '"' && joinVal.c[2] == '"') {
+			td.joiner = (Joiner){ tp = JOIN_NO_FILE_JOINER, .c0 = joinVal.c[1] };
+			return true;
 		}
-		return (Var){
-			.name = (Text){.c = arg + 2, .len = valueStart - 3 },
-			.value = (Text){.c = arg + valueStart, .len = j - valueStart }
-		};
-	} else {
-		errMsg = text("Command line arguments must look like `--name=foo`");
-		longjmp(excBuf, 1);
 	}
+	return false;
 }
 
 private TaskDescription
 getCommandParams(int argc, char** argv, Arena* a) {
 	if (argc == 1) { // no arguments to the program
 		return (TaskDescription){
-			.templateName = empty, .vars = null,
-			.errMsg = empty, .whatToDo = whatToDoPrintTemplateDirs
+			.errMsg = tConst("Arguments required"), .whatToDo = whatToDoPrintVersion
 		};
 	}
-	Text template = empty;
 	TaskDescription task = (TaskDescription){
-		.vars = createLVar(2, a), .templateName = empty, .whatToDo = whatToDoInitProject
+		.whatToDo = whatToDoPrintVersion
 	};
 	for (Int j = 1; j < argc; j++) {
 		char* argCString = argv[j];
 		Text arg = text(argCString);
 		if (arg.c[0] == '-') {
 			if (arg.len == 1) {
-				errMsg = text("Empty option");
+				errMsg = tConst("Empty option");
 				goto finish;
 			} ei (arg.len == 2) {
-				if (arg.c[1] == 'h') {
-				   task.whatToDo = whatToDoPrintHelp;
-				   goto finish;
-				} ei (arg.c[1] == 'v') {
-				   task.whatToDo = whatToDoPrintVersion;
-				   goto finish;
+				if (arg.c[1] == 'v') {
+					task.whatToDo = whatToDoPrintVersion;
+					goto finish;
 				}
 			} ei (arg.c[1] == '-') {
-				add(commandLineVar(j, argc, argv, a), task.vars);
+				if (!readLongOption((Text){arg.c + 2, arg.len - 2}, OUT &task)) {
+					task.errMsg = tConst("Unknown long option");
+				}
+				task.whatToDo = whatToDoReduce;
 				continue;
 			}
 			errMsg = text("Unknown option");
@@ -602,16 +568,6 @@ getCommandParams(int argc, char** argv, Arena* a) {
 				goto finish;
 			}
 		}
-	}
-	if (containsChar(template, '/')) {
-		task.whatToDo = whatToDoInitProject;
-		task.templateName = template;
-		task.projName = getProjectName(task.vars).value;
-	} ei (template.len > 0) {
-		task.templateName = template; //template dir name, not a specific template
-		task.whatToDo = whatToDoPrintTemplates;
-	} else {
-		task.whatToDo = whatToDoPrintTemplateDirs;
 	}
 finish:
 	task.errMsg = errMsg;
@@ -626,19 +582,7 @@ printError(Text e) {
 
 //}}}
 
-private Text
-getConfigDir(Arena* a) {
-	char const* homeDir = getenv("HOME");
-	Int homeDirLen = strlen(homeDir);
-	Int configDirLen = homeDirLen + 15; // 15 = len of `/.config/projer`
-	char* const configDir = allocateOnArena(configDirLen + 1, a);
-	memcpy(configDir, homeDir, homeDirLen);
-	memcpy(configDir + homeDirLen, "/.config/projer", 15);
-	configDir[configDirLen] = '\0';
-	return (Text){.c = configDir, .len = configDirLen};
-}
-
-void run(TaskDescription task) { //:run
+void run(TaskDescription task) {
 	switch (task.whatToDo) {
 	case whatToDoReduce: {
 		printHelp();
