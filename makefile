@@ -19,7 +19,7 @@ help: ##Show this help
 #}}}
 #{{{ Params
 
-.PHONY: all library debug clean help test tarball package
+.PHONY: all better library debug clean help test package
 
 CC ?= /usr/bin/gcc --std=c2x
 LDFLAGS ?= -Wl,--exclude-libs=ALL
@@ -82,5 +82,8 @@ notags:
 
 tags: #notags
 	$(TAGPRG) -R --tag-relative=always -f src/.tags src/*.c
+
+better:
+	betterc src/main.c
 
 #}}}
